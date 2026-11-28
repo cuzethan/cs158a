@@ -1,0 +1,11 @@
+snd0 timeout 25 sh -c 'while :; do date +%s.%N; ss -tin dst 10.0.0.101:5201; sleep 0.01; done' > pilot_b1_reno_t1_ss.txt &
+snd0 iperf3 -c 10.0.0.101 -C reno -t 20 -i 0.5 -J --logfile pilot_b1_reno_t1.json
+sh sleep 5
+
+snd0 timeout 25 sh -c 'while :; do date +%s.%N; ss -tin dst 10.0.0.101:5201; sleep 0.01; done' > pilot_b1_cubic_t1_ss.txt &
+snd0 iperf3 -c 10.0.0.101 -C cubic -t 20 -i 0.5 -J --logfile pilot_b1_cubic_t1.json
+sh sleep 5
+
+snd0 timeout 25 sh -c 'while :; do date +%s.%N; ss -tin dst 10.0.0.101:5201; sleep 0.01; done' > pilot_b1_bbr_t1_ss.txt &
+snd0 iperf3 -c 10.0.0.101 -C bbr -t 20 -i 0.5 -J --logfile pilot_b1_bbr_t1.json
+sh sleep 5

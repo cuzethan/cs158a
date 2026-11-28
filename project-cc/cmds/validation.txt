@@ -1,0 +1,6 @@
+sh tc qdisc show dev s1-eth1 > validation_tc.txt
+sh cat validation_tc.txt
+snd0 ping -c 10 10.0.0.101 > validation_ping.txt
+sh cat validation_ping.txt
+snd0 iperf3 -c 10.0.0.101 -C cubic -t 30 > validation_iperf.txt
+sh cat validation_iperf.txt

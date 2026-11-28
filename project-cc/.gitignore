@@ -1,0 +1,7 @@
+# Uncompressed sampler traces are huge; commit the .gz versions.
+**/*_ss.txt
+!/**/*_ss.txt.gz
+
+# Local Mininet scratch (lives on the VM under ~/cc/)
+**/commands.txt
+*.meta
