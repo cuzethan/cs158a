@@ -139,7 +139,14 @@ Jain's index over a sliding 5 s window; line = mean over 5 trials, band = ± 1 s
 
 **Observed.** Reno: x0 / x1 = 2.54, near RTT1 / RTT0 = 2.94 and far from 8.66; J stays ≈ 0.82–0.85. CUBIC: x0 / x1 = 1.48; J converges to ≈ 0.97 within ~20 s. Measured RTT ratio (≈ 2.9) is below the configured 80 / 20 = 4.
 
-**Why they differ.** *(TODO)*
+**Explaining The Results**
+
+**Reno Result:**
+The short RTT flow gets about 2.5x the bandwidth under Reno. Reno increases its congestion window each time the sender receives an ACK, this means the window growth is inversely related to the RTT. So, snd0, with the shorter RTT gets ACKs back faster and grows its window faster during both slow start and AIMD. Even with equal windows, snd0 would still send its window more often, which on its own predicts x0/x1 should be equal to RTT1/RTT0. The 2.54 we measured is closer to this plain ratio (2.94) rather than the squared version (8.66), most likely because the losses were not synchronized. Since snd0 sends more, it will encounter more losses, which keeps it from growing beyond what we measured to the larger size the squared prediction assumes it can reach. 
+
+**CUBIC Result:**
+When we use the CUBIC instead the short RTT flow gets more of the bandwidth, but not as much compared to under Reno, 1.5x rather than 2.5x. Also the Jain’s index converges to above 0.90 within 20 seconds of starting. The main reason that I think CUBIC is fairer is that after completing the slow start part, the congestion window then grows based on seconds since the last measured loss. Because it’s based on the seconds instead of the number of round trips like in slow start and Reno, both of the flows end up climbing the curve at the same pace. If the windows were equal sizes it would still give the short flow a majority of the bandwidth due to the RTT1/RTT0 = 2.74x because it sends out its window size more frequently than longer RTT. The 1.48 is lower than that which could suggest that the long flow actually is holding a larger window size. Most likely this could be due to the fact that the short flow sends more and thus will encounter more losses, which in return would cause the curve to restart more often. Two factors still give the shorter RTT flow an advantage in the bandwidth. Firstly, because the slow start is dependent on the speed of which ACKs arrive, snd0 will reach the threshold quicker.  Secondly CUBIC will compare its own window size to a simulated window size from Reno and then use the larger one. Because the growth of this window is dependent on RTT, it can exceed the plateau in the CUBIC function only for the short RTT whereas the long RTT flow simulated Reno doesn’t grow fast enough to beat the curve.
+
 
 ---
 
@@ -168,7 +175,7 @@ Share = x_i / (x0 + x1). Mean ± std over 5 trials.
 
 **Observed.** BBR takes 96% at `--buf 0.1` and 89% at `--buf 1`; CUBIC takes 60% at `--buf 4`. Jain rises from 0.54 to 0.96 as the buffer grows.
 
-**Why they differ.** *(TODO)*
+**Why they differ.** B todo
 
 ---
 
