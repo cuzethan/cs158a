@@ -115,6 +115,63 @@ python3 project-cc/analysis/plot_e2.py
 
 ---
 
+## E3. Two flows, same algorithm, different RTTs
+
+Config: `--bw 50 --delay 10ms --delay1 40ms --buf 1`. snd0 (short RTT) and snd1 (long RTT) run the same algorithm; 5 trials each of reno and cubic. RTTs are the mean `rtt` from each sender's ss samples (after 5 s).
+
+```bash
+bash /home/ubuntu/repo/project-cc/scripts/run_experiment.sh e3_d40   # in the VM
+python3 project-cc/analysis/plot_e3.py                               # prints the table, saves the plot
+```
+
+| Algorithm | x0 / x1 | RTT1 / RTT0 | (RTT1 / RTT0)² |
+|---|---|---|---|
+| reno | 2.54 ± 0.32 | 2.94 ± 0.01 | 8.66 ± 0.07 |
+| cubic | 1.48 ± 0.19 | 2.74 ± 0.00 | 7.53 ± 0.02 |
+
+x0 / x1 > 1 means the short-RTT flow (snd0) got more. Mean ± std over 5 trials.
+
+![E3 Jain's index vs time](plots/e3_jain.png)
+
+Jain's index over a sliding 5 s window; line = mean over 5 trials, band = ± 1 std.
+
+**Expected.** Reno: x0 / x1 ≈ RTT1 / RTT0 (or closer to its square with drop-tail). CUBIC: less RTT-dependent.
+
+**Observed.** Reno: x0 / x1 = 2.54, near RTT1 / RTT0 = 2.94 and far from 8.66; J stays ≈ 0.82–0.85. CUBIC: x0 / x1 = 1.48; J converges to ≈ 0.97 within ~20 s. Measured RTT ratio (≈ 2.9) is below the configured 80 / 20 = 4.
+
+**Why they differ.** *(TODO)*
+
+---
+
+## E4. BBR vs CUBIC
+
+Config: `--bw 50 --delay 10ms --buf <0.1|1|4>`. BBR on snd0, CUBIC on snd1; 5 trials per buffer size.
+
+```bash
+bash /home/ubuntu/repo/project-cc/scripts/run_experiment.sh e4_b0.1   # in the VM, one per buffer size
+bash /home/ubuntu/repo/project-cc/scripts/run_experiment.sh e4_b1
+bash /home/ubuntu/repo/project-cc/scripts/run_experiment.sh e4_b4
+python3 project-cc/analysis/plot_e4.py                                # prints the table, saves the plot
+```
+
+| --buf | BBR share | CUBIC share | Jain |
+|---|---|---|---|
+| 0.1 | 0.96 ± 0.00 | 0.04 ± 0.00 | 0.537 ± 0.002 |
+| 1 | 0.89 ± 0.00 | 0.11 ± 0.00 | 0.620 ± 0.006 |
+| 4 | 0.40 ± 0.02 | 0.60 ± 0.02 | 0.958 ± 0.016 |
+
+Share = x_i / (x0 + x1). Mean ± std over 5 trials.
+
+![E4 share and Jain's index vs buffer](plots/e4_share_jain.png)
+
+**Expected.** BBR dominates with shallow buffers; CUBIC can win with deep buffers.
+
+**Observed.** BBR takes 96% at `--buf 0.1` and 89% at `--buf 1`; CUBIC takes 60% at `--buf 4`. Jain rises from 0.54 to 0.96 as the buffer grows.
+
+**Why they differ.** *(TODO)*
+
+---
+
 ## Layout
 
 ```
@@ -124,8 +181,8 @@ project-cc/
   cmds/                # generated experiment scripts
   scripts/             # keepawake.sh, run_experiment.sh
   analysis/
-    ccparse.py         # shared parsers (Member B owns; stub provided)
-    plot_e1.py plot_e2.py
+    ccparse.py         # shared parsers (Member B)
+    plot_e1.py plot_e2.py plot_e3.py plot_e4.py
   data/{validation,pilot,e1,e2,...}/
   plots/
 ```
