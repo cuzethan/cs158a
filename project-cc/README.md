@@ -68,56 +68,102 @@ Gzip large sampler files before committing: `gzip data/eN/*_ss.txt`.
 
 Config: `--bw 50 --delay 10ms --buf 1`.
 
+```bash
+bash /home/ubuntu/repo/project-cc/scripts/run_experiment.sh validation   # in the VM
+```
+
 | Check | Expected | Observed |
-|-------|----------|----------|
-| Printed RTT / BDP / B | 20 ms, ~83 pkts, B=83 | `RTT_min = 20 ms, BDP = 83 pkts, B = 1.0 x BDP = 83 pkts` |
+|---|---|---|
+| Printed RTT / BDP / B | 20 ms, ~83 pkts, B = 83 | `RTT_min = 20 ms, BDP = 83 pkts, B = 1.0 x BDP = 83 pkts` |
 | `tc qdisc show dev s1-eth1` | `netem limit 83` | `qdisc netem ... limit 83` ([validation_tc.txt](data/validation/validation_tc.txt)) |
-| Ping RTT | ~20 ms, stable | ~20.1 ms after ARP (first sample 41.8 ms) |
+| Ping RTT | ~20 ms, stable after ARP | ~20.1 ms (first sample 41.8 ms from ARP) |
 | Cubic iperf3 (receiver) | ~47–48 Mbps | **47.5 Mbps** receiver / 47.8 Mbps sender |
 
 Raw files: [data/validation/](data/validation/).
 
-The ~5% gap below 50 Mbps is Ethernet/IP/TCP header overhead on a 1500 B MTU path, which matches the handout.
+**Expected.** The bottleneck queue is 83 packets, ping reports a flat RTT_min near 20 ms, and a single cubic flow fills most of the 50 Mbps link.
+
+**Observed.** All three checks match. After the first ping (ARP), every RTT is 20.1–20.2 ms, so the Apple Silicon keep-awake loops are working and netem delays are not late. Receiver throughput is 47.5 Mbps, about 5% below `--bw 50`.
+
+**Explaining The Results.** The gap below 50 Mbps is Ethernet/IP/TCP header overhead on a 1500 B MTU path, which is what the handout predicts. `limit 83` confirms that `--buf 1` was converted to packets as `round(BDP)` with BDP = C × RTT_min / (8 × MTU). We use the measured ping RTT_min = 20.1 ms as the empty-queue baseline in E2.
 
 ---
 
 ## E1. Single flow, cwnd(t)
 
-Config: `--bw 50 --delay 10ms --buf 1`. Five trials each of reno, cubic, bbr.
-
-**Plot:** [plots/e1_cwnd.png](plots/e1_cwnd.png) (one trial per algorithm; CUBIC model overlay on the CUBIC trace).
+Config: `--bw 50 --delay 10ms --buf 1`. One flow on snd0 → rcv0; 5 trials each of reno, cubic, and bbr. The plot shows trial 1 of each algorithm; the CUBIC panel also overlays the handout model \(W(t) = C_c(t - K)^3 + W_{\max}\) with \(C_c = 0.4\) and \(\beta = 0.7\).
 
 ```bash
+bash /home/ubuntu/repo/project-cc/scripts/run_experiment.sh e1_b1   # in the VM
 python3 project-cc/analysis/plot_e1.py
 ```
 
-**Expected shapes**
+| Algorithm | steady-state x (Mbps) | mean cwnd (pkts) | mean RTT (ms) | queueing delay (ms) |
+|---|---|---|---|---|
+| reno | 46.7 ± 1.7 | 127 | 30.6 | 10.5 |
+| cubic | 47.2 ± 0.4 | 140 | 34.0 | 13.9 |
+| bbr | 45.9 ± 1.9 | 182 | 23.8 | 3.7 |
 
-- **Reno:** AIMD sawtooth (linear growth, halve on loss).
-- **CUBIC:** cubic growth toward `W_max`, drop to `0.7 W_max` on loss (`C_c=0.4`, `β=0.7`).
-- **BBR:** ProbeBW gain cycling with a periodic ProbeRTT dip (~every 10 s).
+Throughput is mean ± std of steady-state x (iperf intervals with start ≥ 5 s) over 5 trials. cwnd / RTT / queueing delay are from the trial-1 ss samples after 5 s; queueing delay = mean rtt − RTT_min.
 
-*(Fill in measured trends and deviations after full E1 data is in* `data/e1/`*.)*
+![E1 cwnd vs time](plots/e1_cwnd.png)
+
+cwnd(t) for one 60 s trial of each algorithm. The dashed curve on CUBIC is the model fit from one post-loss epoch with \(W_{\max} = 166\).
+
+**Expected.** Reno: AIMD sawtooth (linear growth, halve on loss). CUBIC: cubic growth toward \(W_{\max}\), drop to \(0.7\,W_{\max}\) on loss. BBR: ProbeBW plateau with a ProbeRTT dip about every 10 s. All three should reach near-link throughput with `--buf 1`.
+
+**Observed.**
+
+- Reno settles into a clear sawtooth between about 80 and 160 packets after slow start, with roughly linear climbs and sharp halvings.
+- CUBIC oscillates between about 80 and 170 packets. After a loss near \(W_{\max} \approx 166\), cwnd drops to roughly \(0.7 \times 166 \approx 116\), matching \(\beta = 0.7\). The model overlay tracks the start of the recovery, then rises above the measured trace because the next loss arrives before the cubic curve can climb far.
+- BBR holds a flat window near 180–190 packets, with brief dips to a few packets at ~10 s, 20 s, 31 s, 41 s, and 51 s (ProbeRTT). Throughput for all three is 46–47 Mbps, close to the Validation cubic run.
+
+**Explaining The Results**
+
+**Reno.** With `--buf 1`, the path holds about BDP + B = 166 packets before overflow. Reno grows cwnd by about one packet per RTT until the queue fills and a drop halves the window, which is the AIMD loop from lecture. The measured mean cwnd (127 packets) sits between BDP (83) and BDP + B (166), so the link stays busy (U ≈ 0.93) while the queue fills and drains with the sawtooth. Mean queueing delay is 10.5 ms, about half of \(B/C = 20.1\) ms, which is what you expect when you average over a sawtooth that reaches a full buffer only at the peaks.
+
+**CUBIC.** Linux CUBIC cuts to \(0.7\,W_{\max}\) rather than half, so the floor of the oscillation stays higher than Reno's and the mean window (140) and mean queueing delay (13.9 ms) are both larger. The handout cubic formula describes growth *between* losses; in our 60 s run, losses keep arriving every few seconds, so the window never stays in the steep part of the curve long enough for the model to keep matching. That is why the dashed overlay peels away upward: the assumption “no further loss until \(W_{\max}\)” does not hold on this drop-tail link.
+
+**BBR.** BBR targets about one BDP in flight using its bandwidth and min-RTT estimates, so it does not need to fill the 83-packet buffer to stay at rate. Mean RTT stays only 3.7 ms above RTT_min, and the ProbeRTT dips every ~10 s match the design that briefly drains the queue to refresh RTprop. Throughput is still ~46 Mbps because pacing, not a loss-driven window, sets the rate. The early spike near 300 packets is startup / first bandwidth probe before the estimate settles.
 
 ---
 
 ## E2. Vary B / BDP
 
-Configs: `--buf 0.1`, `1`, `4` with the same bw/delay. Five trials × three algorithms.
-
-**Plot:** [plots/e2_delay_util.png](plots/e2_delay_util.png) — queueing delay vs buffer (with prediction `buf × RTT_min`) and utilization `U = x/C`.
+Configs: `--bw 50 --delay 10ms --buf <0.1|1|4>`. Single flow; 5 trials × three algorithms at each buffer size (45 trials). Queueing delay = mean ss `rtt` (after 5 s) − Validation RTT_min. Prediction for a *full* buffer is \(B/C = \texttt{buf} \times \texttt{RTT_min}\). Utilization \(U = x / C\) with \(C = 50\) Mbps.
 
 ```bash
+bash /home/ubuntu/repo/project-cc/scripts/run_experiment.sh e2_b0.1   # in the VM, one per buffer size
+bash /home/ubuntu/repo/project-cc/scripts/run_experiment.sh e2_b1
+bash /home/ubuntu/repo/project-cc/scripts/run_experiment.sh e2_b4
 python3 project-cc/analysis/plot_e2.py
 ```
 
-**Expected**
+| --buf | pred. B/C (ms) | reno qdelay (ms) | cubic qdelay (ms) | bbr qdelay (ms) | reno U | cubic U | bbr U |
+|---|---|---|---|---|---|---|---|
+| 0.1 | 2.0 | 0.5 ± 0.1 | 0.4 ± 0.0 | 0.6 ± 0.0 | 0.725 ± 0.031 | 0.805 ± 0.022 | 0.927 ± 0.003 |
+| 1 | 20.1 | 10.5 ± 0.1 | 14.9 ± 0.4 | 3.6 ± 0.3 | 0.944 ± 0.005 | 0.952 ± 0.002 | 0.933 ± 0.003 |
+| 4 | 80.4 | 58.1 ± 0.3 | 65.3 ± 1.0 | 5.7 ± 4.8 | 0.953 ± 0.004 | 0.952 ± 0.003 | 0.915 ± 0.046 |
 
-- Loss-based flows fill the buffer → queueing delay approaches `B/C = buf × RTT_min`.
-- Shallow buffer (`buf=0.1`): loss-based utilization falls below 1 after each backoff.
-- BBR keeps the queue near empty across buffer sizes.
+Mean ± std over 5 trials.
 
-*(Fill in measured trends after* `data/e2/` *is complete.)*
+![E2 queueing delay and utilization vs buffer](plots/e2_delay_util.png)
+
+Left: queueing delay vs buffer size, with the full-buffer prediction. Right: link utilization \(U = x/C\).
+
+**Expected.** Loss-based flows fill the buffer, so queueing delay climbs toward \(B/C = \texttt{buf} \times \texttt{RTT_min}\) (bufferbloat). With `--buf 0.1`, loss-based utilization should fall below 1 after each backoff. BBR should keep the queue near empty at every buffer size.
+
+**Observed.** Reno and CUBIC delay rise with buffer size (0.5 → 10.5 → 58 ms for Reno; 0.4 → 14.9 → 65 ms for CUBIC), always below the peak prediction. At `--buf 0.1`, Reno utilization is only 0.73 and CUBIC 0.81, while BBR stays at 0.93. At `--buf 1` and `4`, Reno/CUBIC sit near U ≈ 0.95. BBR’s queueing delay stays under 6 ms at every buffer; at `--buf 4` its utilization is 0.92 ± 0.05, slightly lower and noisier than the loss-based flows.
+
+**Explaining The Results**
+
+**Why loss-based delay tracks buffer size but stays below the prediction.** The dashed line is the *peak* wait for a packet that joins a full queue, \(B/C\). Reno and CUBIC only reach that full queue at the top of each sawtooth; after a loss the window shrinks and part of the queue drains, so the time-averaged queueing delay is lower than the peak. At `--buf 1`, Reno’s average (10.5 ms) is about half of 20.1 ms, consistent with averaging a triangle between an empty-ish queue and a full one. CUBIC’s higher average (14.9 ms, and 65 ms at `--buf 4`) matches its gentler \(\beta = 0.7\) cut: the window and queue stay larger between losses, so bufferbloat is worse than Reno’s for the same buffer.
+
+**Why shallow buffers hurt Reno/CUBIC utilization.** With `--buf 0.1`, B ≈ 8 packets. After a loss, Reno halves cwnd and often falls below the BDP (83 packets), so the pipe is not full and \(x \approx \texttt{cwnd}/\texttt{RTT} < C\). That is the classic “buffer too small for AIMD” case from lecture: you need about one BDP of buffering for a single Reno flow so that halving does not idle the link. CUBIC cuts less deeply, so its U (0.81) is higher than Reno’s (0.73), but both are still well below BBR.
+
+**Why BBR avoids bufferbloat.** BBR paces near its BtlBw estimate and aims for about one BDP in flight, so extra buffer space is mostly unused. Queueing delay stays a few milliseconds even when `--buf 4` would let a loss-based flow build ~80 ms of delay. Utilization at `--buf 0.1` is already 0.93 because BBR does not need a large drop-tail queue to discover the rate. The slightly lower and more variable U at `--buf 4` (0.915 ± 0.046) is consistent with BBR’s periodic ProbeRTT / ProbeBW cycling interacting with a very deep queue: the delay error bar is also larger (5.7 ± 4.8 ms), so some trials briefly queued more than others, but still nowhere near the loss-based 60 ms averages.
+
+**The utilization–delay trade-off.** E2’s point is visible in the two panels together: giving Reno/CUBIC a deeper buffer buys U ≈ 0.95 at the cost of tens of milliseconds of standing queue, while BBR keeps U high and delay low without that trade-off.
 
 ---
 
