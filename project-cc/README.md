@@ -81,11 +81,11 @@ bash /home/ubuntu/repo/project-cc/scripts/run_experiment.sh validation   # in th
 
 Raw files: [data/validation/](data/validation/).
 
-**Expected.** The bottleneck queue is 83 packets, ping reports a flat RTT_min near 20 ms, and a single cubic flow fills most of the 50 Mbps link.
+**Expected:** The bottleneck queue is 83 packets, ping reports a flat RTT_min near 20 ms, and a single cubic flow fills most of the 50 Mbps link.
 
-**Observed.** All three checks match. After the first ping (ARP), every RTT is 20.1–20.2 ms, so the Apple Silicon keep-awake loops are working and netem delays are not late. Receiver throughput is 47.5 Mbps, about 5% below `--bw 50`.
+**Observation:** All three checks match. After the first ping (ARP), every RTT is 20.1–20.2 ms, so the Apple Silicon keep-awake loops are working and netem delays are not late. Receiver throughput is 47.5 Mbps, about 5% below `--bw 50`.
 
-**Explaining The Results.** The gap below 50 Mbps is Ethernet/IP/TCP header overhead on a 1500 B MTU path, which is what the handout predicts. `limit 83` confirms that `--buf 1` was converted to packets as `round(BDP)` with BDP = C × RTT_min / (8 × MTU). We use the measured ping RTT_min = 20.1 ms as the empty-queue baseline in E2.
+**Explaination:** The gap below 50 Mbps is Ethernet/IP/TCP header overhead on a 1500 B MTU path, which is what the handout predicts. `limit 83` confirms that `--buf 1` was converted to packets as `round(BDP)` with BDP = C × RTT_min / (8 × MTU). We use the measured ping RTT_min = 20.1 ms as the empty-queue baseline in E2.
 
 ---
 
@@ -242,6 +242,8 @@ done
 python3 project-cc/analysis/plot_e5.py                                # prints both tables, saves the plot
 ```
 
+### Results
+
 | --loss | p | reno (Mbps) | cubic (Mbps) | bbr (Mbps) | Reno RTT (ms) | Mathis (Mbps) |
 |---|---|---|---|---|---|---|
 | 0.01 | 0.0001 | 44.4 ± 0.7 | 46.6 ± 0.3 | 46.6 ± 0.3 | 27.1 ± 0.9 | 49.9 ± 0.1 |
@@ -274,9 +276,7 @@ Supporting numbers (means over 5 trials). The retransmission rate is retransmitt
 | 0.02 | cubic | 0.0194 | 7.2 | 22.1 | 3.8 | 3.9 |
 | 0.02 | bbr | 0.0210 | 150.0 | 21.9 | 79.5 | 46.2 |
 
-**Expected.** Reno follows the Mathis model, except at the smallest p, where Mathis predicts more than the link can carry and the link limits throughput instead. BBR degrades far less than Reno and CUBIC.
-
-**Observed.**
+**Our Observations:**
 
 - From p = 0.001 to 0.02, Reno is within one standard deviation of the Mathis prediction at every loss rate (22.9 vs 21.9, 9.6 vs 9.6, 6.6 vs 6.7, 4.5 vs 4.6 Mbps).
 - At p = 0.0001, Mathis predicts about 52 Mbps, more than C, so the prediction is capped. All three algorithms run near the link limit (44.4 to 46.6 Mbps), with Reno the lowest.
@@ -285,59 +285,92 @@ Supporting numbers (means over 5 trials). The retransmission rate is retransmitt
 
 **Explaining The Results**
 
-**The emulated loss is what we asked for.** For p ≥ 0.005, every algorithm's retransmission rate is close to p (for example 0.0050, 0.0100 and 0.0194 for CUBIC), so netem drops data packets at the configured rate. At the smallest p the rates are higher than p for Reno and BBR (0.0012 and 0.0013 against 0.0001), because those flows also fill the 83-packet buffer and lose packets to overflow: Reno's RTT is 27.1 ms, about 7 ms above RTT_min, and BBR's cwnd (187 packets) is above BDP + B = 166.
+**1. Reno matches the Mathis model.**
 
-**Why Reno matches Mathis.** The Mathis model describes exactly Reno's AIMD loop: cwnd grows by 1 packet per RTT and halves on each loss (lecture slides 3-123 and 3-130), so with a loss every 1/p packets the average window is √(3 / (2p)) packets, and the rate is that window per RTT. Two conditions make the model fit here. First, for p ≥ 0.001 Reno's window (8–41 packets) is below the BDP (83 packets), so the queue stays nearly empty (RTT 20.5–21.8 ms, close to RTT_min) and the link never limits the rate. Second, the rate really is window / RTT: cwnd / RTT is within 0–3% of the measured throughput in every Reno row. The model assumes losses arrive at regular intervals, while netem drops packets at random; averaging over 55 s and 5 trials removes most of that difference. Linux Reno also recovers from several losses in one window with a single halving (SACK and New-Reno-style recovery, slide 3-132), but at these small windows two losses in one window are rare, so this barely changes the result.
+- Reno treats every lost packet as congestion. It halves its window after each loss and then regrows it by only 1 packet per RTT.
+- So with more random loss, the window never gets large. Throughput falls proportionally to 1/√p: meaning 4× the loss gives half the throughput.
+- The Mathis formula represents exactly this behavior. Reno stayed within one standard deviation of it from p = 0.001 to 0.02.
 
-**Why the link, not loss, limits throughput at p = 0.0001.** A loss every 10,000 packets lets the window grow past the BDP, so the link (about 47 Mbps of TCP payload, as in Validation) caps every algorithm. Reno is lowest (44.4 Mbps) because, after a loss that arrives while its window is near the BDP, halving takes the window well below the BDP, and the link sits partly idle until Reno regrows at 1 packet per RTT. CUBIC cuts only to 0.7 × W_max and regrows faster, and BBR does not cut at all, so both stay at the link limit (46.6 Mbps).
+**2. At the smallest p, the link limits throughput, not loss.** Mathis predicts more than 50 Mbps there, which the link can't carry. Reno reached 44.4 Mbps, the lowest of the three, because each halving briefly drops its window below what the link needs to stay full.
 
-**Why CUBIC is below Reno.** The supporting table shows the cause directly: at the same RTT, CUBIC's average window is 7–15% smaller than Reno's (38.3 vs 41.0, 15.8 vs 17.3, 10.7 vs 12.1, 7.2 vs 8.5 packets), and throughput follows cwnd / RTT. With these small windows, losses come about every 10 RTTs (at p = 0.01, CUBIC sends about 500 packets/s, so one loss every 0.2 s). For a W_max of about 12 packets, the cubic curve needs K = ∛(W_max · (1 − β) / C_c) ≈ ∛(12 · 0.3 / 0.4) ≈ 2 s to climb back to W_max (handout formula), so CUBIC almost never uses its cubic growth here and instead grows through its Reno-friendly mode, which is designed to give about the same average throughput as Reno. Our data shows that CUBIC's window ends up smaller, but it cannot show which part of Linux CUBIC causes it. One candidate is CUBIC's fast convergence, which lowers W_max whenever a loss arrives before the window regains the previous W_max; random loss makes that happen often.
+**3. CUBIC does slightly worse than Reno (6–13% lower).**
 
-**Why BBR barely degrades.** BBR does not treat loss as a congestion signal. It paces at its bottleneck-bandwidth estimate, which is a measured delivery rate, so random loss lowers it only by the share of packets lost. Its window does not limit it: cwnd / RTT is 74–89 Mbps, far above the 47 Mbps it sends. The small drop from 47.0 Mbps at p = 0.001 to 46.2 Mbps at p = 0.02 (about 2%) matches the 2% of packets that must be sent again. This is the case lecture slide 3-143 describes for wireless links: loss caused by noise, not congestion, which loss-based TCP treats as congestion. Reno and CUBIC lose about 90% of their throughput at p = 0.02; BBR loses about 2%.
+- CUBIC cuts its window after every loss by 30% instead of 50%.
+- Its fast regrowth is planned over about 2 s. Random losses arrive much sooner than that, so CUBIC rarely gets to use it.
+- Its average window was 7–15% smaller than Reno's.
+
+**4. BBR is almost unaffected (about 46–47 Mbps at every p).** BBR measures the delivery rate and sends at that rate. It doesn't slow down when a packet is lost, so random loss barely changes its throughput.
+
+**Main takeaway:** loss-based algorithms (Reno, CUBIC) can't tell random loss from congestion, so they slow down. This is because Reno and CUBIC never measure the link's capacity or its queue, only loss is their congestion signal.   
+
+So to Reno and Cubic, loss due to full buffer and loss due to randomness looks exactly the same, making them react to every loss the same way (Reno halves window, CUBIC cuts by 30%).   
+
+However, BBR ignores loss and keeps the link nearly full. BBR measures the delivery rate and the minimum RTT to decide how fast to send, and random loss doesn't affect those measurements. At p = 0.02, 98% of packets still arrive, so the measured delivery rate stays close to 50 Mbps. So because of all this, BBR keeps sending at around the link capacity, and resending lost packets doesn't lower its rate.
 
 ---
 
-## E6. Our experiment: BBR vs BBR with different RTTs
+## E6. Our experiment: Two BBR flows, different RTTs, small and larger buffer size
 
-In E3, Reno gave the short-RTT flow 2.5× the throughput of the long-RTT flow, because Reno's rate is cwnd / RTT. BBR sets its rate from a bandwidth estimate instead, and its cwnd cap (2 × bandwidth estimate × min RTT) grows with the RTT. 
+Previously, in E3, the short-RTT flow won (2.54× with Reno, 1.48× with CUBIC). We want to test this again but with using BBR instead. Additionally, this time we want to test how a smaller buffer size vs. a larger buffer size impacts this.
 
-**Hypothesis:** We expect BBR to reverse the E3 result and give the **longer-RTT** flow the larger share (x0 / x1 < 1).
+**Hypothesis:** We expect BBR to reverse E3 results and give the **long-RTT** flow the larger share (x0 / x1 < 1). This is because BBR caps its cwnd at 2 × bandwidth estimate × min RTT, so the 80 ms flow is allowed about 4× more data in flight than the 20 ms flow.
 
-**Setup.** Same as E3, with BBR on both senders: `--bw 50 --delay 10ms --delay1 40ms --buf 1`, so snd0 has RTT_min = 20 ms and snd1 has RTT_min = 80 ms. Both flows start together and run 60 s; 5 trials.
+Config: same as E3, with BBR on both senders: `--bw 50 --delay 10ms --delay1 40ms`, so snd0 has RTT_min = 20 ms and snd1 has RTT_min = 80 ms. Both flows start together and run 60 s. 5 trials at each of two buffer sizes: `--buf 1` (83 packets, as in E3) and `--buf 4` (333 packets).
 
 ```bash
-bash /home/ubuntu/repo/project-cc/scripts/run_experiment.sh e6_d40   # in the VM
-python3 project-cc/analysis/plot_e6.py                               # prints both tables, saves the plot
+bash /home/ubuntu/repo/project-cc/scripts/run_experiment.sh e6_d40      # in the VM, --buf 1
+bash /home/ubuntu/repo/project-cc/scripts/run_experiment.sh e6_d40_b4   # in the VM, --buf 4
+python3 project-cc/analysis/plot_e6.py                                  # prints the tables, saves both plots
 ```
 
-| Algorithm | x0 / x1 | RTT1 / RTT0 | (RTT1 / RTT0)² |
-|---|---|---|---|
-| bbr | 1.02 ± 0.04 | 2.54 ± 0.01 | 6.46 ± 0.04 |
+### Results
 
-| Flow | x (Mbps) | mean RTT (ms) | BBR bw estimate (Mbps) | BBR min-RTT estimate (ms) | cwnd (pkts) | retransmitted share of bytes |
+| --buf | x0 / x1 | RTT1 / RTT0 |
+|---|---|---|
+| 1 | 1.02 ± 0.04 | 2.54 ± 0.01 |
+| 4 | 0.12 ± 0.02 | 1.78 ± 0.01 |
+
+| --buf | Flow | x (Mbps) | mean RTT (ms) | BBR bw estimate (Mbps) | cwnd (pkts) | retransmitted share of bytes |
 |---|---|---|---|---|---|---|
-| snd0 (RTT_min 20 ms) | 23.7 ± 0.4 | 39.0 ± 0.2 | 27.4 ± 0.5 | 20.0 ± 0.0 | 106 ± 2 | 0.094 ± 0.003 |
-| snd1 (RTT_min 80 ms) | 23.3 ± 0.5 | 99.2 ± 0.3 | 26.6 ± 0.5 | 80.0 ± 0.0 | 357 ± 11 | 0.091 ± 0.005 |
+| 1 | snd0 (20 ms) | 23.7 ± 0.4 | 39.0 ± 0.2 | 27.4 ± 0.5 | 106 ± 2 | 0.094 ± 0.003 |
+| 1 | snd1 (80 ms) | 23.3 ± 0.5 | 99.2 ± 0.3 | 26.6 ± 0.5 | 357 ± 11 | 0.091 ± 0.005 |
+| 4 | snd0 (20 ms) | 5.1 ± 0.6 | 78.3 ± 0.8 | 6.5 ± 1.0 | 35 ± 4 | 0.018 ± 0.006 |
+| 4 | snd1 (80 ms) | 41.7 ± 0.7 | 139.4 ± 0.7 | 43.9 ± 0.5 | 610 ± 6 | 0.008 ± 0.002 |
 
-Mean ± std over 5 trials. RTT, cwnd and the BBR estimates come from each sender's ss samples after the first 5 s (the `bbr:(bw:…,mrtt:…)` field). The retransmitted share is `bytes_retrans / bytes_sent` at the end of the trial.
+Mean ± std over 5 trials. x0 / x1 > 1 means the short-RTT flow (snd0) got more. RTT, cwnd and the BBR bandwidth estimate come from each sender's ss samples after the first 5 s. BBR's min-RTT estimate was 20.0 and 80.0 ms in every run. The retransmitted share is `bytes_retrans / bytes_sent` at the end of the trial.
 
-![E6 Jain's index vs time](plots/e6_jain.png)
+![E6 at --buf 1: Jain's index vs time](plots/e6_jain.png)
 
-Jain's index is over a sliding 5 s window. The line = mean over 5 trials, band = ± 1 std.
+![E6 at --buf 4: Jain's index vs time](plots/e6_b4_jain.png)
 
-**Expected:** Again, we expected x0 / x1 < 1: meaning the long-RTT flow gets more, the opposite of Reno in E3.
+Jain's index over a sliding 5 s window. The line is the mean over 5 trials, and the band is ± 1 std.
 
-**Observed:** Our original hypothesis is **not supported** by the evidence. x0 / x1 = 1.02 ± 0.04: both flows get about 23.5 Mbps, even though snd1's RTT is 2.5× longer. Jain's index reaches ≈ 0.99 within 10 s and stays there, so the two flows split the link evenly. Together they carry 47.0 Mbps, close to the 47.5 Mbps of the single-flow Validation run, so the link is fully used. Both flows also retransmit about 9% of the bytes they send.
+**Our Observations:**
 
-**Explaination**
+- At `--buf 1`, the hypothesis is **not supported**. The flows split the link evenly (23.7 and 23.3 Mbps), and Jain's index reaches about 0.99 within 10 s. Both flows retransmit about 9% of their bytes.
+- At `--buf 4`, the hypothesis **is supported**. We found snd1 gets 41.7 Mbps and snd0 only 5.1 Mbps, so snd1 takes about 89% of the link. Jain's index falls from 0.92 at 5 s to about 0.6 after 30 s. Retransmits fall below 2%.
+- At both buffer sizes, the two flows together keep the link full (47.0 and 46.8 Mbps).
 
-**Why the shares are equal:** A window-based sender like Reno sends one cwnd per RTT, so its rate is cwnd / RTT (TCP Vegas's ExpectRate = cwnd / BaseRTT, lecture slide 3-139), and a longer RTT means a lower rate. BBR instead paces packets at pacing_gain × its bottleneck-bandwidth estimate, and that estimate is a measured delivery rate that does not depend on the RTT. Both flows measured almost the same bandwidth (27.4 and 26.6 Mbps), so both sent at almost the same rate. The RTT enters BBR only through the cwnd cap, and the table shows the cap working as designed: snd1's cwnd (357 packets) is 3.4× snd0's (106), close to 2 × bandwidth estimate × min RTT (≈ 95 and ≈ 367 packets). But neither cap limited the rate: cwnd / RTT gives 106 × 1448 B / 39 ms ≈ 31.5 Mbps for snd0 and 357 × 1448 B / 99 ms ≈ 41.7 Mbps for snd1, both above the 23.5 Mbps each flow actually got. The pacing rate, not the window, set each flow's throughput.
+**Explaining The Results**
 
-**Why the long-RTT flow did not get more:** Our hypothesis assumed the larger cwnd cap would let snd1 keep more packets in the queue. That only helps when the buffer has room for them. Here the buffer holds only 83 packets, and it stayed full: both flows' RTTs sit about 19 ms above their minimum (39.0 − 20 and 99.2 − 80), which matches a full queue, B / C = 83 × 1500 B / 50 Mbps ≈ 19.9 ms. Together the two caps allow about 460 packets in flight, while the path holds only about 300 (each flow's 25 Mbps share × its RTT_min, plus the 83-packet buffer). Extra packets are dropped instead of queued, so the larger cap gives snd1 no advantage.
+**1. BBR sends at its bandwidth estimate, and its cwnd is only a cap.** The cap is 2 × bandwidth estimate × min RTT. The flow that wins depends on whether that cap is a limitation for either flow, which  depends on the buffer.
 
-**Why both flows retransmit about 9%.** The two bandwidth estimates add up to 54.0 Mbps, about 8% more than the 50 Mbps link, because each flow's estimate is the maximum delivery rate seen recently, including during its 1.25× probing phases. Sending about 8% faster than the link can carry keeps the full queue overflowing, which is consistent with the ~9% retransmissions. BBR is model-based (handout): it does not cut its rate on loss, and in our runs both flows kept their bandwidth estimates near 27 Mbps for the whole minute despite ~9% loss, so the loss never stopped. Reno would halve its window on each loss (lecture slide 3-130) and the queue would drain.
+**2. At** `--buf 1`**, neither cap limits, so the split is even.**
 
-The measured RTT ratio (2.54) is below the configured 80 / 20 = 4 for the same reason as in E3: the full queue adds about 19 ms to both RTTs.
+- The 83-packet buffer stays full: both RTTs are about 19 ms above their minimum, which equals the delay of a full queue (83 × 1500 B / 50 Mbps ≈ 20 ms).
+- Each window allows more than the flow gets: cwnd / RTT is 31.5 Mbps for snd0 and 41.7 Mbps for snd1, against about 23.5 Mbps each. This means both flows send at around equal bandwidth estimates (27.4 and 26.6 Mbps).
+- snd1's larger cap only adds packets that the full buffer drops, so it gives snd1 no advantage.
+- The two estimates add up to 54 Mbps, more than the 50 Mbps link, because of BBR's 1.25× probing. BBR does not slow down on loss, so the buffer keeps overflowing, which also causes the around 9% of retransmits.
+
+**3. However, at** `--buf 4`**, the cap limits the short-RTT flow, making long-RTT flow win.**
+
+- The queue adds about 58 ms to both RTTs. That is almost 3× snd0's 20 ms minimum, but less than snd1's 80 ms minimum.
+- The cap uses the minimum RTT, not the real RTT. snd0's window (35 packets) allows only 35 × 1448 B / 78.3 ms ≈ 5.2 Mbps, which matches its measured 5.1 Mbps.
+- snd1's window (610 packets) is at its cap (2 × 43.9 Mbps × 80 ms ≈ 606 packets) and allows about 50.7 Mbps, so snd1 sends at its bandwidth estimate.
+- The gap grows over time. snd0 delivers less, so its bandwidth estimate falls (19.2 Mbps in the first 10 s, about 5 Mbps after 20 s), so its cap shrinks further. snd1's estimate rises from 35.3 to about 44 Mbps.
+- The queue is about three-quarters full on average (58 ms of a possible 80 ms), not always full, so fewer packets are dropped.
+
+**Main takeaway:** We found BBR's fairness between flows with different RTTs depends on the buffer size. In a shallow buffer, BBR splits the link evenly. In a deep buffer, it favors the long-RTT flow, the opposite of Reno and CUBIC in E3.
 
 ---
 

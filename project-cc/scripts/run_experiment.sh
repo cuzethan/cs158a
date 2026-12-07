@@ -27,6 +27,7 @@ if [[ $# -eq 0 ]]; then
     e2_b0.1) set -- --bw 50 --delay 10ms --buf 0.1 ;;
     e2_b4) set -- --bw 50 --delay 10ms --buf 4 ;;
     e3_d40|e6_d40) set -- --bw 50 --delay 10ms --delay1 40ms --buf 1 ;;
+    e6_d40_b4) set -- --bw 50 --delay 10ms --delay1 40ms --buf 4 ;;
     e4_b0.1) set -- --bw 50 --delay 10ms --buf 0.1 ;;
     e4_b1) set -- --bw 50 --delay 10ms --buf 1 ;;
     e4_b4) set -- --bw 50 --delay 10ms --buf 4 ;;

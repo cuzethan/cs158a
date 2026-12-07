@@ -1,10 +1,11 @@
-"""E6: compare two BBR flows with different RTTs, print the throughput ratio and per-flow BBR estimates, and save plots/e6_jain.png."""
+"""E6: compare two BBR flows with different RTTs at --buf 1 and --buf 4, print the throughput ratio and per-flow BBR estimates, and save plots/e6_jain.png and plots/e6_b4_jain.png."""
 
 import gzip
 import re
 import sys
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,7 +14,11 @@ from ccparse import mean_std, parse_iperf  # noqa: E402
 from plot_e3 import TRIALS, mean_rtt, run  # noqa: E402
 
 DATA = ROOT / 'data' / 'e6'
-PREFIX = 'e6_d40_bbr'
+# (file prefix, --buf, plot) for each buffer size we ran.
+RUNS = [
+    ('e6_d40', '1', ROOT / 'plots' / 'e6_jain.png'),
+    ('e6_d40_b4', '4', ROOT / 'plots' / 'e6_b4_jain.png'),
+]
 SKIP_S = 5.0  # skip slow start / BBR startup
 
 _TS = re.compile(r'\d+\.\d+')
@@ -44,16 +49,16 @@ def bbr_estimates(ss_file):
     return np.mean(bw), np.median(mrtt), np.mean(cwnd), retrans
 
 
-def flow_table():
+def flow_table(prefix):
     """Print throughput, RTT and BBR's estimates per flow (mean ± std over trials)."""
-    
+
     print('| Flow | x (Mbps) | mean RTT (ms) | BBR bw estimate (Mbps) '
           '| BBR min-RTT estimate (ms) | cwnd (pkts) | retransmitted share of bytes |')
     print('|---|---|---|---|---|---|---|')
     for host, label in (('snd0', 'snd0 (RTT_min 20 ms)'), ('snd1', 'snd1 (RTT_min 80 ms)')):
         rows = []
         for t in TRIALS:
-            base = DATA / f'{PREFIX}_t{t}_{host}'
+            base = DATA / f'{prefix}_bbr_t{t}_{host}'
             x = parse_iperf(f'{base}.json')['x']
             rows.append((x, mean_rtt(f'{base}_ss.txt.gz'), *bbr_estimates(f'{base}_ss.txt.gz')))
         cols = [mean_std(col) for col in zip(*rows)]
@@ -63,6 +68,10 @@ def flow_table():
 
 
 if __name__ == '__main__':
-    run(DATA, 'e6_d40', ['bbr'], 'E6 (BBR vs BBR)', ROOT / 'plots' / 'e6_jain.png')
-    print()
-    flow_table()
+    for prefix, buf, out in RUNS:
+        print(f'## --buf {buf}\n')
+        plt.figure()
+        run(DATA, prefix, ['bbr'], f'E6 (BBR vs BBR, --buf {buf})', out)
+        print()
+        flow_table(prefix)
+        print()

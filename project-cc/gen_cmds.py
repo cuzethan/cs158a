@@ -185,14 +185,16 @@ def gen_e5() -> None:
 
 
 def gen_e6() -> None:
-    lines: list[str] = []
-    for t in TRIALS:
-        lines.extend(two_flow_trial('e6_d40', 'bbr', 'bbr', t, same_alg_in_name=True))
-    write(
-        CMDS / 'e6_d40.txt',
-        lines,
-        f'E6: sudo python3 dumbbell.py --bw {BW} --delay {DELAY} --delay1 40ms --buf 1',
-    )
+    # e6_d40: --buf 1 (same buffer as E3), then e6_d40_b4: --buf 4 (deep buffer).
+    for prefix, buf in (('e6_d40', '1'), ('e6_d40_b4', '4')):
+        lines: list[str] = []
+        for t in TRIALS:
+            lines.extend(two_flow_trial(prefix, 'bbr', 'bbr', t, same_alg_in_name=True))
+        write(
+            CMDS / f'{prefix}.txt',
+            lines,
+            f'E6: sudo python3 dumbbell.py --bw {BW} --delay {DELAY} --delay1 40ms --buf {buf}',
+        )
 
 
 GENERATORS = [
